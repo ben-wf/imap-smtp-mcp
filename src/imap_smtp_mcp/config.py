@@ -87,6 +87,7 @@ class AppConfig:
     smtp_timeout_seconds: int
     action_flags: dict[str, bool]
     audit_log_dir: str
+    drafts_folder: str = "Drafts"
     debug_unredacted_logs: bool = False
     app_data_dir: str = "/var/lib/imap-smtp-mcp"
     attachment_policy: AttachmentPolicy = AttachmentPolicy()
@@ -381,6 +382,7 @@ def load_config() -> AppConfig:
         "list_emails": _parse_bool("ACTION_LIST_EMAILS", True),
         "read_email": _parse_bool("ACTION_READ_EMAIL", True),
         "send_email": _parse_bool("ACTION_SEND_EMAIL", True),
+        "create_draft": _parse_bool("ACTION_CREATE_DRAFT", False),
         "mark_read_state": _parse_bool("ACTION_MARK_READ_STATE", False),
         "move_email": _parse_bool("ACTION_MOVE_EMAIL", False),
         "copy_email": _parse_bool("ACTION_COPY_EMAIL", False),
@@ -399,6 +401,7 @@ def load_config() -> AppConfig:
         smtp_from_domain=_parse_optional_domain("SMTP_FROM_DOMAIN"),
         sent_folder=_require("IMAP_SENT_FOLDER"),
         trash_folder=_require("IMAP_TRASH_FOLDER"),
+        drafts_folder=os.getenv("IMAP_DRAFTS_FOLDER", "Drafts").strip() or "Drafts",
         imap_tls_verify=imap_tls_verify,
         imap_tls_ca_bundle_path=os.getenv("IMAP_TLS_CA_BUNDLE_PATH"),
         imap_max_retries=imap_max_retries,

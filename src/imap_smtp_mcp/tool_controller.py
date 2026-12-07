@@ -264,6 +264,29 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "append_to_sent": {"type": "boolean", "default": True, "description": "When true, append the sent message to the configured sent folder after SMTP delivery."},
         },
     },
+    "create_draft": {
+        "type": "object",
+        "required": ["subject", "body_text"],
+        "properties": {
+            "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional recipient email addresses."},
+            "subject": {"type": "string", "description": "Draft subject."},
+            "body_text": {"type": "string", "description": "Plain-text draft body."},
+            "attachments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["filename", "content_type", "content_base64"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "filename": {"type": "string", "description": "Attachment filename without path separators."},
+                        "content_type": {"type": "string", "description": "Attachment MIME content type."},
+                        "content_base64": {"type": "string", "description": "Base64-encoded attachment bytes."},
+                    },
+                },
+                "default": [],
+            },
+        },
+    },
     "mark_read_state": {
         "type": "object",
         "required": ["folder", "uid", "is_read"],
@@ -430,6 +453,7 @@ _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "send_email": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
     "send_mail": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
+    "create_draft": {"type": "object", "required": ["created", "folder"], "additionalProperties": False, "properties": {"created": {"type": "boolean"}, "folder": {"type": "string"}}},
     "mark_read_state": {"type": "object", "required": ["updated"], "additionalProperties": False, "properties": {"updated": {"type": "boolean"}}},
     "move_email": {"type": "object", "required": ["moved"], "additionalProperties": False, "properties": {"moved": {"type": "boolean"}}},
     "copy_email": {"type": "object", "required": ["copied"], "additionalProperties": False, "properties": {"copied": {"type": "boolean"}}},
@@ -453,7 +477,7 @@ class ToolDefinition:
 
 
 def _tool_annotations(name: str) -> dict[str, Any]:
-    if name in {"send_email", "send_mail", "mark_read_state", "move_email", "copy_email", "delete_email_permanent", "move_to_trash", "empty_trash", "create_folder", "rename_folder", "delete_folder"}:
+    if name in {"send_email", "send_mail", "create_draft", "mark_read_state", "move_email", "copy_email", "delete_email_permanent", "move_to_trash", "empty_trash", "create_folder", "rename_folder", "delete_folder"}:
         return {
             "readOnlyHint": False,
             "destructiveHint": name in {"send_email", "send_mail", "delete_email_permanent", "empty_trash", "delete_folder"},
@@ -495,6 +519,7 @@ TOOL_DEFINITIONS: dict[str, ToolDefinition] = {
         _tool_definition("get_sender_identity", (SEND_SCOPE,), "Use this when the user asks which display name and email address this connector uses for outgoing mail."),
         _tool_definition("send_email", (SEND_SCOPE,), "Use this when the user explicitly asks to send an email through the authenticated SMTP account."),
         _tool_definition("send_mail", (SEND_SCOPE,), "Use this when the user explicitly asks to send mail through the authenticated SMTP account."),
+        _tool_definition("create_draft", (WRITE_SCOPE,), "Use this when the user asks to create or save an email draft in the configured drafts folder without sending it."),
         _tool_definition("mark_read_state", (WRITE_SCOPE,), "Use this when the user asks to mark an email read or unread."),
         _tool_definition("move_email", (WRITE_SCOPE,), "Use this when the user asks to move an email from one folder to another."),
         _tool_definition("copy_email", (WRITE_SCOPE,), "Use this when the user asks to copy an email from one folder to another."),
@@ -628,6 +653,29 @@ class MailToolController:
                 attachments=attachments,
             )
             return {"sent": True}
+        if name == "create_draft":
+            try:
+                ensure_action_enabled("create_draft", self.config)
+            except CapabilityError as exc:
+                raise PermissionDisabledError(str(exc)) from exc
+            if not c.sender_email:
+                raise AuthSessionError("Sender identity is missing; reauthorize before creating a draft")
+            reply_to_override = "reply_to" in args
+            self._audit_sender_override(args, c, request_id=request_id, subject=subject)
+            attachments = parse_outbound_attachments(args.get("attachments", []), self.config)
+            to_addresses = tuple(_required_list_of_str(args, "to_addresses")) if "to_addresses" in args and args["to_addresses"] is not None else ()
+            folder = self.send_service.create_draft(
+                c.imap_username,
+                c.imap_password,
+                c.sender_email,
+                to_addresses,
+                _required_raw_str(args, "subject"),
+                _required_raw_str(args, "body_text"),
+                from_display_name=c.sender_display_name,
+                reply_to_address=c.sender_email if reply_to_override else None,
+                attachments=attachments,
+            )
+            return {"created": True, "folder": folder}
         if name == "mark_read_state":
             self.write_service.mark_read_state(c.imap_username, c.imap_password, _required_raw_str(args, "folder"), _required_raw_str(args, "uid"), _required_bool(args, "is_read"))
             return {"updated": True}
@@ -838,11 +886,7 @@ def _schema_for(name: str, schema: dict[str, Any], config: AppConfig) -> dict[st
     out = deepcopy(schema)
     if name == "get_email_attachment":
         out["description"] = _attachment_policy_text(config)
-    if name == "send_email":
-        policy = config.attachment_policy
-        out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } If any attachment is invalid or blocked, no email is sent."
-        out["properties"]["attachments"]["maxItems"] = policy.max_count
-    if name == "send_mail":
+    if name in {"send_email", "send_mail", "create_draft"}:
         policy = config.attachment_policy
         out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } If any attachment is invalid or blocked, no email is sent."
         out["properties"]["attachments"]["maxItems"] = policy.max_count
@@ -876,7 +920,7 @@ def _description_for(name: str, config: AppConfig | None = None, credentials: Ma
     routing_text = _mailbox_routing_text(config, credentials)
     if name == "get_email_attachment" and config is not None:
         return f"{description} {routing_text} {_attachment_policy_text(config)}"
-    if name in {"send_email", "send_mail"} and config is not None:
+    if name in {"send_email", "send_mail", "create_draft"} and config is not None:
         policy = config.attachment_policy
         return f"{description} {routing_text} Optional attachments must be base64 and are limited to {policy.max_count} attachments of {policy.max_bytes} decoded bytes each. {_attachment_blocklist_text(config)} If any attachment is invalid or blocked, no email is sent."
     return f"{description} {routing_text}"

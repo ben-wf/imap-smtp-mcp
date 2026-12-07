@@ -51,6 +51,7 @@ The website, privacy policy, and terms URLs are exposed through OAuth protected-
 - `IMAP_MODE`: IMAP transport mode, either `ssl` or `starttls`. Required.
 - `IMAP_SENT_FOLDER`: folder used when appending sent mail. Required.
 - `IMAP_TRASH_FOLDER`: folder used by trash operations. Required.
+- `IMAP_DRAFTS_FOLDER`: folder used when saving email drafts. Default: `Drafts`.
 - `IMAP_TLS_VERIFY`: require certificate verification. Default: `true`; setting `false` is rejected.
 - `IMAP_TLS_CA_BUNDLE_PATH`: optional custom CA bundle path for IMAP TLS validation.
 - `IMAP_MAX_RETRIES`: number of IMAP connection retries after the first attempt. Default: `2`.
@@ -79,6 +80,7 @@ Action flags enable or disable tool families before any adapter/network call. Re
 - `ACTION_LIST_EMAILS`: allow recent email listing.
 - `ACTION_READ_EMAIL`: allow reading email bodies, raw headers, and attachment metadata/retrieval.
 - `ACTION_SEND_EMAIL`: allow sending email.
+- `ACTION_CREATE_DRAFT`: allow saving email drafts to the configured drafts folder.
 - `ACTION_MARK_READ_STATE`: allow marking messages read or unread.
 - `ACTION_MOVE_EMAIL`: allow moving messages between folders.
 - `ACTION_COPY_EMAIL`: allow copying messages between folders.

@@ -33,27 +33,24 @@ class SendEmailService:
         except CapabilityError as exc:
             raise PermissionDisabledError(str(exc)) from exc
 
-    def send_email(
+    def _build_email_message(
         self,
-        smtp_username: str,
-        smtp_password: str,
-        imap_username: str,
-        imap_password: str,
+        *,
         from_address: str,
         to_addresses: tuple[str, ...],
         subject: str,
         body_text: str,
         from_display_name: str | None = None,
         reply_to_address: str | None = None,
-        append_to_sent: bool = True,
         attachments: tuple[AttachmentData, ...] = (),
-    ) -> None:
-        self._enforce_action("send_email")
+        require_recipient: bool = True,
+    ) -> EmailMessage:
+        """Validate email fields and build a MIME message."""
         if not EMAIL_PATTERN.match(from_address):
             raise InvalidInputError("invalid from address")
         if reply_to_address and not EMAIL_PATTERN.match(reply_to_address):
             raise InvalidInputError("invalid reply-to address")
-        if not to_addresses:
+        if require_recipient and not to_addresses:
             raise InvalidInputError("at least one recipient is required")
         for to_addr in to_addresses:
             if not EMAIL_PATTERN.match(to_addr):
@@ -70,12 +67,41 @@ class SendEmailService:
             msg["From"] = from_address
         if reply_to_address:
             msg["Reply-To"] = reply_to_address
-        msg["To"] = ", ".join(to_addresses)
+        if to_addresses:
+            msg["To"] = ", ".join(to_addresses)
         msg["Subject"] = subject
         msg.set_content(body_text)
         for attachment in attachments:
             maintype, subtype = attachment.content_type.split("/", 1)
             msg.add_attachment(attachment.content, maintype=maintype, subtype=subtype, filename=attachment.filename)
+        return msg
+
+    def send_email(
+        self,
+        smtp_username: str,
+        smtp_password: str,
+        imap_username: str,
+        imap_password: str,
+        from_address: str,
+        to_addresses: tuple[str, ...],
+        subject: str,
+        body_text: str,
+        from_display_name: str | None = None,
+        reply_to_address: str | None = None,
+        append_to_sent: bool = True,
+        attachments: tuple[AttachmentData, ...] = (),
+    ) -> None:
+        self._enforce_action("send_email")
+        msg = self._build_email_message(
+            from_address=from_address,
+            to_addresses=to_addresses,
+            subject=subject,
+            body_text=body_text,
+            from_display_name=from_display_name,
+            reply_to_address=reply_to_address,
+            attachments=attachments,
+            require_recipient=True,
+        )
 
         try:
             with self._smtp_adapter.session(smtp_username, smtp_password) as smtp_client:
@@ -89,6 +115,37 @@ class SendEmailService:
                     imap_client.append(encode_mailbox_name(self._config.sent_folder), None, None, msg.as_bytes())
             except Exception as exc:
                 raise BackendUnavailableError("Email sent but failed to append to sent folder") from exc
+
+    def create_draft(
+        self,
+        imap_username: str,
+        imap_password: str,
+        from_address: str,
+        to_addresses: tuple[str, ...],
+        subject: str,
+        body_text: str,
+        from_display_name: str | None = None,
+        reply_to_address: str | None = None,
+        attachments: tuple[AttachmentData, ...] = (),
+    ) -> str:
+        """Append an unsent draft message with the \\Draft flag to the configured drafts folder."""
+        self._enforce_action("create_draft")
+        msg = self._build_email_message(
+            from_address=from_address,
+            to_addresses=to_addresses,
+            subject=subject,
+            body_text=body_text,
+            from_display_name=from_display_name,
+            reply_to_address=reply_to_address,
+            attachments=attachments,
+            require_recipient=False,
+        )
+        try:
+            with self._imap_adapter.session(imap_username, imap_password) as imap_client:
+                imap_client.append(encode_mailbox_name(self._config.drafts_folder), r"(\Draft)", None, msg.as_bytes())
+        except Exception as exc:
+            raise BackendUnavailableError("Failed to append draft to drafts folder") from exc
+        return self._config.drafts_folder
 
 
 def parse_outbound_attachments(raw_attachments: Any, config: AppConfig) -> tuple[AttachmentData, ...]:

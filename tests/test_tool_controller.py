@@ -184,6 +184,34 @@ class FakeSendService:
             }
         )
 
+    def create_draft(
+        self,
+        imap_username: str,
+        imap_password: str,
+        from_address: str,
+        to_addresses: tuple[str, ...],
+        subject: str,
+        body_text: str,
+        from_display_name: str | None = None,
+        reply_to_address: str | None = None,
+        attachments: tuple[AttachmentData, ...] = (),
+    ) -> str:
+        self.calls.append(
+            {
+                "action": "create_draft",
+                "imap_username": imap_username,
+                "imap_password": imap_password,
+                "from_address": from_address,
+                "to_addresses": to_addresses,
+                "subject": subject,
+                "body_text": body_text,
+                "from_display_name": from_display_name,
+                "reply_to_address": reply_to_address,
+                "attachments": attachments,
+            }
+        )
+        return "Drafts"
+
 
 def _assert_matches_schema(value: object, schema: dict[str, object]) -> None:
     expected_type = schema.get("type")
@@ -569,7 +597,8 @@ def test_controller_rejects_invalid_top_level_arguments_before_services(controll
     assert fake_write.calls == []
 
 
-def test_tool_results_conform_to_advertised_output_schemas(controller_env, tmp_path) -> None:
+def test_tool_results_conform_to_advertised_output_schemas(controller_env, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("ACTION_CREATE_DRAFT", "true")
     config = load_config()
     controller = MailToolController(config, audit_logger=AuditLogger(str(tmp_path)))
     controller.read_service = FakeReadService()
@@ -587,6 +616,7 @@ def test_tool_results_conform_to_advertised_output_schemas(controller_env, tmp_p
         "get_sender_identity": {},
         "send_email": {"to_addresses": ["bob@example.com"], "subject": "Subject", "body_text": "Body"},
         "send_mail": {"to_addresses": ["bob@example.com"], "subject": "Subject", "body_text": "Body"},
+        "create_draft": {"to_addresses": ["bob@example.com"], "subject": "Draft Subject", "body_text": "Draft Body"},
         "mark_read_state": {"folder": "INBOX", "uid": "1", "is_read": True},
         "move_email": {"source_folder": "INBOX", "target_folder": "Archive", "uid": "1"},
         "copy_email": {"source_folder": "INBOX", "target_folder": "Archive", "uid": "1"},
@@ -785,6 +815,39 @@ def test_send_mail_alias_action_flag_blocks_before_sender_identity(controller_en
             subject="subject",
         )
     assert fake_send.calls == []
+
+
+def test_create_draft_dispatch_and_action_flag(controller_env, monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("ACTION_CREATE_DRAFT", "false")
+    config = load_config()
+    controller = MailToolController(config, audit_logger=AuditLogger(str(tmp_path)))
+    fake_send = FakeSendService()
+    controller.send_service = fake_send
+
+    with pytest.raises(PermissionDisabledError, match="Action disabled: create_draft"):
+        controller.call_tool(
+            "create_draft",
+            {"subject": "Draft", "body_text": "Body"},
+            _legacy_credentials(),
+            request_id="draft-disabled",
+            subject="subject",
+        )
+    assert fake_send.calls == []
+
+    monkeypatch.setenv("ACTION_CREATE_DRAFT", "true")
+    config = load_config()
+    controller = MailToolController(config, audit_logger=AuditLogger(str(tmp_path)))
+    controller.send_service = fake_send
+    result = controller.call_tool(
+        "create_draft",
+        {"subject": "Draft", "body_text": "Body"},
+        _credentials(),
+        request_id="draft-ok",
+        subject="subject",
+    )
+    assert result == {"created": True, "folder": "Drafts"}
+    assert fake_send.calls[0]["action"] == "create_draft"
+    assert fake_send.calls[0]["to_addresses"] == ()
 
 
 def test_send_tool_passes_validated_attachments(controller_env, tmp_path) -> None:

@@ -38,6 +38,8 @@ class SendEmailService:
         *,
         from_address: str,
         to_addresses: tuple[str, ...],
+        cc_addresses: tuple[str, ...] = (),
+        bcc_addresses: tuple[str, ...] = (),
         subject: str,
         body_text: str,
         from_display_name: str | None = None,
@@ -50,11 +52,11 @@ class SendEmailService:
             raise InvalidInputError("invalid from address")
         if reply_to_address and not EMAIL_PATTERN.match(reply_to_address):
             raise InvalidInputError("invalid reply-to address")
-        if require_recipient and not to_addresses:
+        if require_recipient and not (to_addresses or cc_addresses or bcc_addresses):
             raise InvalidInputError("at least one recipient is required")
-        for to_addr in to_addresses:
-            if not EMAIL_PATTERN.match(to_addr):
-                raise InvalidInputError(f"invalid recipient address: {to_addr}")
+        for addr in (*to_addresses, *cc_addresses, *bcc_addresses):
+            if not EMAIL_PATTERN.match(addr):
+                raise InvalidInputError(f"invalid recipient address: {addr}")
         if len(attachments) > self._config.attachment_policy.max_count:
             raise InvalidInputError(f"at most {self._config.attachment_policy.max_count} attachments are allowed")
         for attachment in attachments:
@@ -69,6 +71,10 @@ class SendEmailService:
             msg["Reply-To"] = reply_to_address
         if to_addresses:
             msg["To"] = ", ".join(to_addresses)
+        if cc_addresses:
+            msg["Cc"] = ", ".join(cc_addresses)
+        if bcc_addresses:
+            msg["Bcc"] = ", ".join(bcc_addresses)
         msg["Subject"] = subject
         msg.set_content(body_text)
         for attachment in attachments:
@@ -90,11 +96,15 @@ class SendEmailService:
         reply_to_address: str | None = None,
         append_to_sent: bool = True,
         attachments: tuple[AttachmentData, ...] = (),
+        cc_addresses: tuple[str, ...] = (),
+        bcc_addresses: tuple[str, ...] = (),
     ) -> None:
         self._enforce_action("send_email")
         msg = self._build_email_message(
             from_address=from_address,
             to_addresses=to_addresses,
+            cc_addresses=cc_addresses,
+            bcc_addresses=bcc_addresses,
             subject=subject,
             body_text=body_text,
             from_display_name=from_display_name,
@@ -127,12 +137,16 @@ class SendEmailService:
         from_display_name: str | None = None,
         reply_to_address: str | None = None,
         attachments: tuple[AttachmentData, ...] = (),
+        cc_addresses: tuple[str, ...] = (),
+        bcc_addresses: tuple[str, ...] = (),
     ) -> str:
         """Append an unsent draft message with the \\Draft flag to the configured drafts folder."""
         self._enforce_action("create_draft")
         msg = self._build_email_message(
             from_address=from_address,
             to_addresses=to_addresses,
+            cc_addresses=cc_addresses,
+            bcc_addresses=bcc_addresses,
             subject=subject,
             body_text=body_text,
             from_display_name=from_display_name,

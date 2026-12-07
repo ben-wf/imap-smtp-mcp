@@ -166,6 +166,8 @@ class FakeSendService:
         reply_to_address: str | None = None,
         append_to_sent: bool = True,
         attachments: tuple[AttachmentData, ...] = (),
+        cc_addresses: tuple[str, ...] = (),
+        bcc_addresses: tuple[str, ...] = (),
     ) -> None:
         self.calls.append(
             {
@@ -175,6 +177,8 @@ class FakeSendService:
                 "imap_password": imap_password,
                 "from_address": from_address,
                 "to_addresses": to_addresses,
+                "cc_addresses": cc_addresses,
+                "bcc_addresses": bcc_addresses,
                 "subject": subject,
                 "body_text": body_text,
                 "from_display_name": from_display_name,
@@ -195,6 +199,8 @@ class FakeSendService:
         from_display_name: str | None = None,
         reply_to_address: str | None = None,
         attachments: tuple[AttachmentData, ...] = (),
+        cc_addresses: tuple[str, ...] = (),
+        bcc_addresses: tuple[str, ...] = (),
     ) -> str:
         self.calls.append(
             {
@@ -203,6 +209,8 @@ class FakeSendService:
                 "imap_password": imap_password,
                 "from_address": from_address,
                 "to_addresses": to_addresses,
+                "cc_addresses": cc_addresses,
+                "bcc_addresses": bcc_addresses,
                 "subject": subject,
                 "body_text": body_text,
                 "from_display_name": from_display_name,
@@ -712,6 +720,8 @@ def test_send_tool_uses_session_sender_and_audits_spoof_attempt(controller_env, 
             "imap_password": "imap-pass",
             "from_address": "sender@example.com",
             "to_addresses": ("bob@example.com",),
+            "cc_addresses": (),
+            "bcc_addresses": (),
             "subject": "Subject",
             "body_text": "Body",
             "from_display_name": "Test Sender",
@@ -754,6 +764,8 @@ def test_send_mail_alias_uses_session_sender_and_existing_send_service(controlle
             "imap_password": "imap-pass",
             "from_address": "sender@example.com",
             "to_addresses": ("bob@example.com",),
+            "cc_addresses": (),
+            "bcc_addresses": (),
             "subject": "Subject",
             "body_text": "Body",
             "from_display_name": "Test Sender",
@@ -840,7 +852,12 @@ def test_create_draft_dispatch_and_action_flag(controller_env, monkeypatch, tmp_
     controller.send_service = fake_send
     result = controller.call_tool(
         "create_draft",
-        {"subject": "Draft", "body_text": "Body"},
+        {
+            "subject": "Draft",
+            "body_text": "Body",
+            "cc_addresses": ["cc@example.com"],
+            "bcc_addresses": ["bcc@example.com"],
+        },
         _credentials(),
         request_id="draft-ok",
         subject="subject",
@@ -848,6 +865,8 @@ def test_create_draft_dispatch_and_action_flag(controller_env, monkeypatch, tmp_
     assert result == {"created": True, "folder": "Drafts"}
     assert fake_send.calls[0]["action"] == "create_draft"
     assert fake_send.calls[0]["to_addresses"] == ()
+    assert fake_send.calls[0]["cc_addresses"] == ("cc@example.com",)
+    assert fake_send.calls[0]["bcc_addresses"] == ("bcc@example.com",)
 
 
 def test_send_tool_passes_validated_attachments(controller_env, tmp_path) -> None:

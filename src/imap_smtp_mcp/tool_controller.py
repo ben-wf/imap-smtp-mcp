@@ -221,6 +221,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["to_addresses", "subject", "body_text"],
         "properties": {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
+            "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -245,6 +247,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["to_addresses", "subject", "body_text"],
         "properties": {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
+            "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -269,6 +273,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["subject", "body_text"],
         "properties": {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional recipient email addresses."},
+            "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
+            "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
             "subject": {"type": "string", "description": "Draft subject."},
             "body_text": {"type": "string", "description": "Plain-text draft body."},
             "attachments": {
@@ -651,6 +657,8 @@ class MailToolController:
                 reply_to_address=c.sender_email if reply_to_override else None,
                 append_to_sent=_optional_bool(args, "append_to_sent", True),
                 attachments=attachments,
+                cc_addresses=_optional_list_of_str(args, "cc_addresses"),
+                bcc_addresses=_optional_list_of_str(args, "bcc_addresses"),
             )
             return {"sent": True}
         if name == "create_draft":
@@ -663,17 +671,18 @@ class MailToolController:
             reply_to_override = "reply_to" in args
             self._audit_sender_override(args, c, request_id=request_id, subject=subject)
             attachments = parse_outbound_attachments(args.get("attachments", []), self.config)
-            to_addresses = tuple(_required_list_of_str(args, "to_addresses")) if "to_addresses" in args and args["to_addresses"] is not None else ()
             folder = self.send_service.create_draft(
                 c.imap_username,
                 c.imap_password,
                 c.sender_email,
-                to_addresses,
+                _optional_list_of_str(args, "to_addresses"),
                 _required_raw_str(args, "subject"),
                 _required_raw_str(args, "body_text"),
                 from_display_name=c.sender_display_name,
                 reply_to_address=c.sender_email if reply_to_override else None,
                 attachments=attachments,
+                cc_addresses=_optional_list_of_str(args, "cc_addresses"),
+                bcc_addresses=_optional_list_of_str(args, "bcc_addresses"),
             )
             return {"created": True, "folder": folder}
         if name == "mark_read_state":
@@ -775,6 +784,13 @@ def _required_list_of_str(args: dict[str, Any], name: str) -> list[str]:
     if not all(isinstance(item, str) for item in value):
         raise InvalidInputError(f"{name} must contain only strings")
     return value
+
+
+def _optional_list_of_str(args: dict[str, Any], name: str) -> tuple[str, ...]:
+    """Return an optional list of strings as a tuple, defaulting to empty."""
+    if name not in args or args[name] is None:
+        return ()
+    return tuple(_required_list_of_str(args, name))
 
 
 def _optional_str(args: dict[str, Any], name: str, default: str) -> str:

@@ -168,6 +168,8 @@ class FakeSendService:
         attachments: tuple[AttachmentData, ...] = (),
         cc_addresses: tuple[str, ...] = (),
         bcc_addresses: tuple[str, ...] = (),
+        in_reply_to: str | None = None,
+        references: tuple[str, ...] = (),
     ) -> None:
         self.calls.append(
             {
@@ -179,6 +181,8 @@ class FakeSendService:
                 "to_addresses": to_addresses,
                 "cc_addresses": cc_addresses,
                 "bcc_addresses": bcc_addresses,
+                "in_reply_to": in_reply_to,
+                "references": references,
                 "subject": subject,
                 "body_text": body_text,
                 "from_display_name": from_display_name,
@@ -201,6 +205,8 @@ class FakeSendService:
         attachments: tuple[AttachmentData, ...] = (),
         cc_addresses: tuple[str, ...] = (),
         bcc_addresses: tuple[str, ...] = (),
+        in_reply_to: str | None = None,
+        references: tuple[str, ...] = (),
     ) -> str:
         self.calls.append(
             {
@@ -211,6 +217,8 @@ class FakeSendService:
                 "to_addresses": to_addresses,
                 "cc_addresses": cc_addresses,
                 "bcc_addresses": bcc_addresses,
+                "in_reply_to": in_reply_to,
+                "references": references,
                 "subject": subject,
                 "body_text": body_text,
                 "from_display_name": from_display_name,
@@ -722,6 +730,8 @@ def test_send_tool_uses_session_sender_and_audits_spoof_attempt(controller_env, 
             "to_addresses": ("bob@example.com",),
             "cc_addresses": (),
             "bcc_addresses": (),
+            "in_reply_to": None,
+            "references": (),
             "subject": "Subject",
             "body_text": "Body",
             "from_display_name": "Test Sender",
@@ -766,6 +776,8 @@ def test_send_mail_alias_uses_session_sender_and_existing_send_service(controlle
             "to_addresses": ("bob@example.com",),
             "cc_addresses": (),
             "bcc_addresses": (),
+            "in_reply_to": None,
+            "references": (),
             "subject": "Subject",
             "body_text": "Body",
             "from_display_name": "Test Sender",
@@ -857,6 +869,8 @@ def test_create_draft_dispatch_and_action_flag(controller_env, monkeypatch, tmp_
             "body_text": "Body",
             "cc_addresses": ["cc@example.com"],
             "bcc_addresses": ["bcc@example.com"],
+            "in_reply_to": "<orig@example.com>",
+            "references": ["<root@example.com>", "<orig@example.com>"],
         },
         _credentials(),
         request_id="draft-ok",
@@ -867,6 +881,8 @@ def test_create_draft_dispatch_and_action_flag(controller_env, monkeypatch, tmp_
     assert fake_send.calls[0]["to_addresses"] == ()
     assert fake_send.calls[0]["cc_addresses"] == ("cc@example.com",)
     assert fake_send.calls[0]["bcc_addresses"] == ("bcc@example.com",)
+    assert fake_send.calls[0]["in_reply_to"] == "<orig@example.com>"
+    assert fake_send.calls[0]["references"] == ("<root@example.com>", "<orig@example.com>")
 
 
 def test_send_tool_passes_validated_attachments(controller_env, tmp_path) -> None:

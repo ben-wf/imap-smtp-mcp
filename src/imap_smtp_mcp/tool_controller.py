@@ -223,6 +223,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
+            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -249,6 +251,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
+            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -275,6 +279,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional recipient email addresses."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
+            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
             "subject": {"type": "string", "description": "Draft subject."},
             "body_text": {"type": "string", "description": "Plain-text draft body."},
             "attachments": {
@@ -659,6 +665,8 @@ class MailToolController:
                 attachments=attachments,
                 cc_addresses=_optional_list_of_str(args, "cc_addresses"),
                 bcc_addresses=_optional_list_of_str(args, "bcc_addresses"),
+                in_reply_to=_optional_raw_str(args, "in_reply_to"),
+                references=_optional_list_of_str(args, "references"),
             )
             return {"sent": True}
         if name == "create_draft":
@@ -683,6 +691,8 @@ class MailToolController:
                 attachments=attachments,
                 cc_addresses=_optional_list_of_str(args, "cc_addresses"),
                 bcc_addresses=_optional_list_of_str(args, "bcc_addresses"),
+                in_reply_to=_optional_raw_str(args, "in_reply_to"),
+                references=_optional_list_of_str(args, "references"),
             )
             return {"created": True, "folder": folder}
         if name == "mark_read_state":
@@ -791,6 +801,16 @@ def _optional_list_of_str(args: dict[str, Any], name: str) -> tuple[str, ...]:
     if name not in args or args[name] is None:
         return ()
     return tuple(_required_list_of_str(args, name))
+
+
+def _optional_raw_str(args: dict[str, Any], name: str) -> str | None:
+    """Return an optional string argument, validating its type if present."""
+    if name not in args or args[name] is None:
+        return None
+    value = args[name]
+    if not isinstance(value, str):
+        raise InvalidInputError(f"{name} must be a string")
+    return value
 
 
 def _optional_str(args: dict[str, Any], name: str, default: str) -> str:

@@ -44,6 +44,8 @@ class SendEmailService:
         body_text: str,
         from_display_name: str | None = None,
         reply_to_address: str | None = None,
+        in_reply_to: str | None = None,
+        references: tuple[str, ...] = (),
         attachments: tuple[AttachmentData, ...] = (),
         require_recipient: bool = True,
     ) -> EmailMessage:
@@ -75,6 +77,23 @@ class SendEmailService:
             msg["Cc"] = ", ".join(cc_addresses)
         if bcc_addresses:
             msg["Bcc"] = ", ".join(bcc_addresses)
+        if in_reply_to is not None:
+            cleaned_reply_to = in_reply_to.strip()
+            if cleaned_reply_to:
+                if "\r" in cleaned_reply_to or "\n" in cleaned_reply_to:
+                    raise InvalidInputError("in_reply_to must be a single line")
+                msg["In-Reply-To"] = cleaned_reply_to
+        if references:
+            cleaned_refs: list[str] = []
+            for ref in references:
+                cleaned = ref.strip()
+                if not cleaned:
+                    continue
+                if "\r" in cleaned or "\n" in cleaned:
+                    raise InvalidInputError("references entries must be single lines")
+                cleaned_refs.append(cleaned)
+            if cleaned_refs:
+                msg["References"] = " ".join(cleaned_refs)
         msg["Subject"] = subject
         msg.set_content(body_text)
         for attachment in attachments:
@@ -98,6 +117,8 @@ class SendEmailService:
         attachments: tuple[AttachmentData, ...] = (),
         cc_addresses: tuple[str, ...] = (),
         bcc_addresses: tuple[str, ...] = (),
+        in_reply_to: str | None = None,
+        references: tuple[str, ...] = (),
     ) -> None:
         self._enforce_action("send_email")
         msg = self._build_email_message(
@@ -109,6 +130,8 @@ class SendEmailService:
             body_text=body_text,
             from_display_name=from_display_name,
             reply_to_address=reply_to_address,
+            in_reply_to=in_reply_to,
+            references=references,
             attachments=attachments,
             require_recipient=True,
         )
@@ -139,6 +162,8 @@ class SendEmailService:
         attachments: tuple[AttachmentData, ...] = (),
         cc_addresses: tuple[str, ...] = (),
         bcc_addresses: tuple[str, ...] = (),
+        in_reply_to: str | None = None,
+        references: tuple[str, ...] = (),
     ) -> str:
         """Append an unsent draft message with the \\Draft flag to the configured drafts folder."""
         self._enforce_action("create_draft")
@@ -151,6 +176,8 @@ class SendEmailService:
             body_text=body_text,
             from_display_name=from_display_name,
             reply_to_address=reply_to_address,
+            in_reply_to=in_reply_to,
+            references=references,
             attachments=attachments,
             require_recipient=False,
         )

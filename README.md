@@ -15,6 +15,7 @@ The intended production shape is a Docker container behind a public HTTPS revers
 - Built-in OAuth authorization-code + PKCE flow with Dynamic Client Registration.
 - Separate IMAP and SMTP credentials per OAuth session.
 - ChatGPT-friendly mail aliases for common search, recent-mail, and send-mail requests.
+- Optional IMAP drafts, Cc and Bcc recipients, and reply headers. See [outgoing mail](INTEGRATIONS.md#outgoing-mail) for delivery results and retry guidance.
 - SQLite persistence for OAuth clients, sessions, authorization codes, and refresh tokens.
 - Encrypted credential storage and audit logging with secret redaction.
 - IMAP folder lifecycle tools for creating, renaming, and deleting folders, guarded by write scopes and disabled-by-default action flags.

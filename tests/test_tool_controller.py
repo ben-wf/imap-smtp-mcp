@@ -9,6 +9,7 @@ from imap_smtp_mcp.attachments import AttachmentData
 from imap_smtp_mcp.config import load_config
 from imap_smtp_mcp.errors import AuthSessionError, BackendUnavailableError, InvalidInputError, PermissionDisabledError
 from imap_smtp_mcp.oauth import MailCredentials
+from imap_smtp_mcp.send_tools import SendResult
 from imap_smtp_mcp.read_tools import EmailAttachmentSummary, EmailSummary, ReadEmailResult
 from imap_smtp_mcp.tool_controller import OUTPUT_SCHEMAS, READ_SCOPE, SEND_SCOPE, TOOL_DEFINITIONS, TOOL_SCHEMAS, TOOL_SCOPES, MailToolController, WRITE_SCOPE, _annotations_for
 
@@ -148,6 +149,10 @@ def _legacy_credentials() -> MailCredentials:
     )
 
 
+def expected_send(copy: str = "saved") -> dict[str, object]:
+    return {"sent": True, "refused_recipients": [], "sent_copy": copy}
+
+
 class FakeSendService:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
@@ -170,7 +175,7 @@ class FakeSendService:
         bcc_addresses: tuple[str, ...] = (),
         in_reply_to: str | None = None,
         references: tuple[str, ...] = (),
-    ) -> None:
+    ) -> SendResult:
         self.calls.append(
             {
                 "smtp_username": smtp_username,
@@ -191,6 +196,7 @@ class FakeSendService:
                 "attachments": attachments,
             }
         )
+        return SendResult((), "saved" if append_to_sent else "not_requested")
 
     def create_draft(
         self,
@@ -230,6 +236,8 @@ class FakeSendService:
 
 
 def _assert_matches_schema(value: object, schema: dict[str, object]) -> None:
+    if "enum" in schema:
+        assert value in schema["enum"]
     expected_type = schema.get("type")
     if expected_type == "object":
         assert isinstance(value, dict)
@@ -327,7 +335,7 @@ def test_tool_auth_metadata_advertises_existing_scope_groups(controller_env, tmp
 
 def test_send_tool_schema_does_not_accept_sender_identity_from_caller() -> None:
     schema = TOOL_SCHEMAS["send_email"]
-    assert schema["required"] == ["to_addresses", "subject", "body_text"]
+    assert schema["required"] == ["subject", "body_text"]
     assert "from_address" not in schema["properties"]
     assert "from_display_name" not in schema["properties"]
     assert "reply_to" not in schema["properties"]
@@ -644,6 +652,7 @@ def test_tool_results_conform_to_advertised_output_schemas(controller_env, monke
         "delete_folder": {"folder": "Renamed"},
     }
 
+    assert set(calls) == set(TOOL_DEFINITIONS)
     for name, args in calls.items():
         result = controller.call_tool(name, args, _credentials(), request_id=f"schema-{name}", subject="subject")
         _assert_matches_schema(result, OUTPUT_SCHEMAS[name])
@@ -719,7 +728,7 @@ def test_send_tool_uses_session_sender_and_audits_spoof_attempt(controller_env, 
         subject="subject",
     )
 
-    assert result == {"sent": True}
+    assert result == expected_send()
     assert fake_send.calls == [
         {
             "smtp_username": "smtp-user",
@@ -765,7 +774,7 @@ def test_send_mail_alias_uses_session_sender_and_existing_send_service(controlle
         subject="subject",
     )
 
-    assert result == {"sent": True}
+    assert result == expected_send("not_requested")
     assert fake_send.calls == [
         {
             "smtp_username": "smtp-user",
@@ -904,7 +913,7 @@ def test_send_tool_passes_validated_attachments(controller_env, tmp_path) -> Non
         subject="subject",
     )
 
-    assert result == {"sent": True}
+    assert result == expected_send()
     attachments = fake_send.calls[0]["attachments"]
     assert attachments == (AttachmentData(filename="note.txt", content_type="text/plain", content=b"hello"),)
 
@@ -977,11 +986,11 @@ def test_debug_tool_audit_logs_sanitized_arguments_results_and_traceback(control
         subject="subject",
     )
 
-    assert result == {"sent": True}
+    assert result == expected_send()
     payload = json.loads((tmp_path / _audit_filename("subject")).read_text(encoding="utf-8").splitlines()[-1])
     encoded = json.dumps(payload)
     assert payload["arguments"]["body_text"] == "Debug body"
     assert payload["arguments"]["smtp_password"] == "[REDACTED]"
     assert payload["arguments"]["attachments"][0]["content_base64"] == "[REDACTED]"
-    assert payload["result"] == {"sent": True}
+    assert payload["result"] == expected_send()
     assert "bad-secret" not in encoded

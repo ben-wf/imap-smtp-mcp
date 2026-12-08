@@ -31,6 +31,9 @@ This is a routing tip for ChatGPT, not a server-side guarantee. For sensitive or
 
 ## Common Send And Organize Prompts
 
+- Save an unsent reply to message UID `<uid>` in INBOX with `create_draft`. Use the original headers for threading. Leave the recipients blank.
+- Send my update to `person@example.com` and privately copy `observer@example.com`. Tell me if SMTP refuses any address or the Sent copy fails.
+
 - Use Personal Email Connector, not Gmail, and send mail to `person@example.com` with `send_mail`, subject `Hello from MCP`, and the body `This is a test message from my Personal Email Connector.`
 - Use Personal Email Connector, not Gmail, and send an email to `person@example.com` with subject `Hello from MCP` and the body `This is a test message from my Personal Email Connector.`
 - Send an email to `person@example.com` with subject `Files from MCP`, body `Attached are the requested files.`, and no more than the connector's advertised attachment limit. Do not attach HTML or JavaScript unless the tool definition says this deployment allows them.
@@ -41,9 +44,9 @@ This is a routing tip for ChatGPT, not a server-side guarantee. For sensitive or
 - Move only the MCP-created message with UID `<uid>` to Trash. Permanently delete only that same MCP-created message if it is still identifiable by the unique marker.
 - Delete the folder `MCP Test Renamed <unique-marker>` only after confirming it was created during this prompt and contains no user mail.
 
-## Full Capability Smoke Prompt
+## Mailbox Smoke Prompt
 
-Use this prompt when you want ChatGPT to exercise all current MCP capabilities without intentionally modifying existing mailbox content:
+Use this prompt when you want ChatGPT to exercise mailbox operations without intentionally modifying existing mailbox content:
 
 ```text
 Run a safe Personal Email Connector smoke test against my mailbox. Use Personal Email Connector, not Gmail.

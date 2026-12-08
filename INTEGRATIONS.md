@@ -89,3 +89,30 @@ Other clients should start from these requirements:
 - Explicit operator review before enabling write-capable tools against a real mailbox.
 
 Use a dedicated test mailbox first. Manual mailbox verification depends on external IMAP/SMTP reachability, client-specific OAuth behavior, and the client's support for remote MCP transports.
+
+## Outgoing mail
+
+`create_draft` requires `mail:write`, `ACTION_CREATE_DRAFT=true` and an existing
+`IMAP_DRAFTS_FOLDER`. It appends a message with the `\Draft` flag without opening
+an SMTP session. Only a confirmed IMAP write returns `created: true`. If the
+connection drops before confirmation, check the folder before trying again.
+
+All three outgoing tools take `subject` and `body_text`. Drafts can omit recipients.
+For `send_email` and its alias `send_mail`, supply at least one address across
+`to_addresses`, `cc_addresses` and `bcc_addresses`. Each field is an optional array.
+Bcc addresses stay in the private draft or Sent copy and are omitted from the
+transmitted headers. Keep these folders private.
+
+Both send tools report SMTP acceptance and IMAP storage separately.
+
+```json
+{"sent":true,"refused_recipients":["rejected@example.org"],"sent_copy":"saved"}
+```
+
+- `sent` means SMTP accepted the message for at least one recipient. Final delivery can still fail.
+- `refused_recipients` lists rejected addresses, possibly including Bcc. An empty list means all were accepted. If all are refused, the tool returns an error and skips the Sent copy.
+- `sent_copy` is `saved`, `failed` (storage unconfirmed) or `not_requested` when `append_to_sent` is false. A saved copy retains the requested recipients even after partial rejection.
+
+Check both new fields before reporting success. Never resend the whole message to
+recover a missing copy or partial refusal. Check the mailbox before retrying an
+ambiguous transport failure. Refresh tool discovery for clients that cache schemas.

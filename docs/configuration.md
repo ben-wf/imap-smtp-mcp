@@ -51,7 +51,7 @@ The website, privacy policy, and terms URLs are exposed through OAuth protected-
 - `IMAP_MODE`: IMAP transport mode, either `ssl` or `starttls`. Required.
 - `IMAP_SENT_FOLDER`: folder used when appending sent mail. Required.
 - `IMAP_TRASH_FOLDER`: folder used by trash operations. Required.
-- `IMAP_DRAFTS_FOLDER`: folder used when saving email drafts. Default: `Drafts`.
+- `IMAP_DRAFTS_FOLDER`: existing IMAP folder used when saving email drafts. Default: `Drafts`.
 - `IMAP_TLS_VERIFY`: require certificate verification. Default: `true`; setting `false` is rejected.
 - `IMAP_TLS_CA_BUNDLE_PATH`: optional custom CA bundle path for IMAP TLS validation.
 - `IMAP_MAX_RETRIES`: number of IMAP connection retries after the first attempt. Default: `2`.
@@ -66,7 +66,7 @@ The website, privacy policy, and terms URLs are exposed through OAuth protected-
 
 ## Attachments
 
-- `MCP_ATTACHMENT_MAX_COUNT`: maximum attachments accepted by `send_email`. Default: `10`; set `0` to disable outbound attachments.
+- `MCP_ATTACHMENT_MAX_COUNT`: maximum attachments accepted by `send_email`, `send_mail` and `create_draft`. Default: `10`; set `0` to disable outbound attachments.
 - `MCP_ATTACHMENT_MAX_BYTES`: maximum decoded bytes per attachment for sending or retrieval. Default: `1048576`.
 - `MCP_ATTACHMENT_BLOCKED_MIME_TYPES`: comma- or newline-separated MIME types blocked for sending and retrieval. Default blocks HTML and JavaScript MIME types. Set to an empty value to unblock all MIME types.
 - `MCP_ATTACHMENT_BLOCKED_EXTENSIONS`: comma- or newline-separated filename extensions blocked for sending and retrieval. Default blocks `.html`, `.htm`, `.js`, and `.mjs`. Set to an empty value to unblock all extensions.
@@ -80,7 +80,7 @@ Action flags enable or disable tool families before any adapter/network call. Re
 - `ACTION_LIST_EMAILS`: allow recent email listing.
 - `ACTION_READ_EMAIL`: allow reading email bodies, raw headers, and attachment metadata/retrieval.
 - `ACTION_SEND_EMAIL`: allow sending email.
-- `ACTION_CREATE_DRAFT`: allow saving email drafts to the configured drafts folder.
+- `ACTION_CREATE_DRAFT`: allow saving email drafts to the configured drafts folder with the `mail:write` scope. Disabled by default. Drafts do not require SMTP submission.
 - `ACTION_MARK_READ_STATE`: allow marking messages read or unread.
 - `ACTION_MOVE_EMAIL`: allow moving messages between folders.
 - `ACTION_COPY_EMAIL`: allow copying messages between folders.

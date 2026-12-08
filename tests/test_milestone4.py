@@ -213,8 +213,8 @@ def test_send_email_closes_clients_after_send_or_append_failure(config):
         config,
     )
 
-    with pytest.raises(BackendUnavailableError, match="Email sent but failed to append to sent folder"):
-        service.send_email("smtp-u", "smtp-p", "imap-u", "imap-p", "alice@example.com", ("bob@example.com",), "Hello", "Body")
+    result = service.send_email("smtp-u", "smtp-p", "imap-u", "imap-p", "alice@example.com", ("bob@example.com",), "Hello", "Body")
+    assert result.sent and result.sent_copy == "failed"
 
     assert imap_client.logout_calls == 1
 
@@ -244,8 +244,8 @@ def test_send_email_append_failure_is_clear(config):
         ImapAdapter(config, imap_ssl_factory=lambda h, p, *, ssl_context: BrokenImap()),
         config,
     )
-    with pytest.raises(BackendUnavailableError, match="Email sent but failed to append to sent folder"):
-        service.send_email("smtp-u", "smtp-p", "imap-u", "imap-p", "alice@example.com", ("bob@example.com",), "Hello", "Body")
+    result = service.send_email("smtp-u", "smtp-p", "imap-u", "imap-p", "alice@example.com", ("bob@example.com",), "Hello", "Body")
+    assert result.sent and result.sent_copy == "failed"
 
 
 def test_send_email_invalid_addresses(config):

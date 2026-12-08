@@ -218,9 +218,9 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     "get_sender_identity": {"type": "object", "properties": {}, "additionalProperties": False},
     "send_email": {
         "type": "object",
-        "required": ["to_addresses", "subject", "body_text"],
+        "required": ["subject", "body_text"],
         "properties": {
-            "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "To recipients. Supply at least one recipient across To, Cc and Bcc."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
             "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
@@ -246,9 +246,9 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "send_mail": {
         "type": "object",
-        "required": ["to_addresses", "subject", "body_text"],
+        "required": ["subject", "body_text"],
         "properties": {
-            "to_addresses": {"type": "array", "items": {"type": "string"}, "description": "Recipient email addresses."},
+            "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "To recipients. Supply at least one recipient across To, Cc and Bcc."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
             "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
@@ -341,6 +341,26 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {"folder": {"type": "string"}},
     },
 }
+
+_SEND_OUTPUT: dict[str, Any] = {
+    "type": "object",
+    "required": ["sent", "refused_recipients", "sent_copy"],
+    "additionalProperties": False,
+    "properties": {
+        "sent": {"type": "boolean", "description": "SMTP accepted at least one recipient."},
+        "refused_recipients": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "Addresses rejected by SMTP. May include private Bcc addresses.",
+        },
+        "sent_copy": {
+            "type": "string",
+            "enum": ["saved", "failed", "not_requested"],
+            "description": "Status of the separate IMAP copy. A failure does not undo SMTP acceptance.",
+        },
+    },
+}
+
 
 _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
     "list_folders": {
@@ -463,8 +483,8 @@ _OUTPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "sender_email": {"type": "string"},
         },
     },
-    "send_email": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
-    "send_mail": {"type": "object", "required": ["sent"], "additionalProperties": False, "properties": {"sent": {"type": "boolean"}}},
+    "send_email": _SEND_OUTPUT,
+    "send_mail": _SEND_OUTPUT,
     "create_draft": {"type": "object", "required": ["created", "folder"], "additionalProperties": False, "properties": {"created": {"type": "boolean"}, "folder": {"type": "string"}}},
     "mark_read_state": {"type": "object", "required": ["updated"], "additionalProperties": False, "properties": {"updated": {"type": "boolean"}}},
     "move_email": {"type": "object", "required": ["moved"], "additionalProperties": False, "properties": {"moved": {"type": "boolean"}}},
@@ -604,7 +624,13 @@ class MailToolController:
             _validate_tool_arguments(name, arguments)
             result = self._dispatch(name, arguments, credentials, request_id=request_id, subject=subject)
             json_result = _jsonify(result)
-            self.audit_logger.log_tool_invocation(AuditEvent(request_id=request_id, mcp_user=subject, operation=name, success=True, arguments=arguments, result=json_result))
+            metadata = None
+            if name in {"send_email", "send_mail"}:
+                metadata = {
+                    "refused_count": len(json_result["refused_recipients"]),
+                    "sent_copy": json_result["sent_copy"],
+                }
+            self.audit_logger.log_tool_invocation(AuditEvent(request_id=request_id, mcp_user=subject, operation=name, success=True, metadata=metadata, arguments=arguments, result=json_result))
             return json_result
         except MCPError as exc:
             self.audit_logger.log_tool_invocation(_failure_event(request_id, subject, name, arguments, exc, exc.code, include_traceback=self.config.debug_unredacted_logs))
@@ -650,13 +676,13 @@ class MailToolController:
             reply_to_override = "reply_to" in args
             self._audit_sender_override(args, c, request_id=request_id, subject=subject)
             attachments = parse_outbound_attachments(args.get("attachments", []), self.config)
-            self.send_service.send_email(
+            return self.send_service.send_email(
                 c.smtp_username,
                 c.smtp_password,
                 c.imap_username,
                 c.imap_password,
                 c.sender_email,
-                tuple(_required_list_of_str(args, "to_addresses")),
+                _optional_list_of_str(args, "to_addresses"),
                 _required_raw_str(args, "subject"),
                 _required_raw_str(args, "body_text"),
                 from_display_name=c.sender_display_name,
@@ -668,7 +694,6 @@ class MailToolController:
                 in_reply_to=_optional_raw_str(args, "in_reply_to"),
                 references=_optional_list_of_str(args, "references"),
             )
-            return {"sent": True}
         if name == "create_draft":
             try:
                 ensure_action_enabled("create_draft", self.config)
@@ -911,10 +936,10 @@ def _failure_event(request_id: str, subject: str, operation: str, arguments: dic
 
 def _exception_cause_chain(exc: BaseException) -> str | None:
     causes: list[str] = []
-    current = exc.__cause__ or exc.__context__
+    current = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
     while current is not None:
         causes.append(f"{type(current).__name__}: {current}")
-        current = current.__cause__ or current.__context__
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
     return " <- ".join(causes) if causes else None
 
 
@@ -924,7 +949,7 @@ def _schema_for(name: str, schema: dict[str, Any], config: AppConfig) -> dict[st
         out["description"] = _attachment_policy_text(config)
     if name in {"send_email", "send_mail", "create_draft"}:
         policy = config.attachment_policy
-        out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } If any attachment is invalid or blocked, no email is sent."
+        out["properties"]["attachments"]["description"] = f"Optional base64 attachments. Maximum {policy.max_count} attachments, each at most {policy.max_bytes} decoded bytes. { _attachment_blocklist_text(config) } Invalid or blocked attachments prevent the operation."
         out["properties"]["attachments"]["maxItems"] = policy.max_count
     return out
 
@@ -953,12 +978,17 @@ def _mailbox_routing_text(config: AppConfig | None, credentials: MailCredentials
 
 def _description_for(name: str, config: AppConfig | None = None, credentials: MailCredentials | None = None) -> str:
     description = TOOL_DEFINITIONS[name].description
+    if name in {"send_email", "send_mail"}:
+        description += (
+            " Check refused_recipients and sent_copy. Report any refusals or failed copy."
+            " Never automatically resend to accepted recipients. Keep Bcc addresses private."
+        )
     routing_text = _mailbox_routing_text(config, credentials)
     if name == "get_email_attachment" and config is not None:
         return f"{description} {routing_text} {_attachment_policy_text(config)}"
     if name in {"send_email", "send_mail", "create_draft"} and config is not None:
         policy = config.attachment_policy
-        return f"{description} {routing_text} Optional attachments must be base64 and are limited to {policy.max_count} attachments of {policy.max_bytes} decoded bytes each. {_attachment_blocklist_text(config)} If any attachment is invalid or blocked, no email is sent."
+        return f"{description} {routing_text} Optional attachments must be base64 and are limited to {policy.max_count} attachments of {policy.max_bytes} decoded bytes each. {_attachment_blocklist_text(config)} Invalid or blocked attachments prevent the operation."
     return f"{description} {routing_text}"
 
 

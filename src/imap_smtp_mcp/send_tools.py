@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
+import smtplib
+from dataclasses import dataclass
 from email.headerregistry import Address
 from email.message import EmailMessage
-from typing import Any
+from typing import Any, Literal
 
 from .attachments import (
     AttachmentData,
@@ -19,6 +21,13 @@ from .imap_adapter import ImapAdapter, encode_mailbox_name
 from .smtp_adapter import SmtpAdapter, SmtpAdapterError
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+@dataclass(frozen=True)
+class SendResult:
+    refused_recipients: tuple[str, ...]
+    sent_copy: Literal["saved", "failed", "not_requested"]
+    sent: bool = True  # SMTP accepted at least one recipient.
 
 
 class SendEmailService:
@@ -56,9 +65,14 @@ class SendEmailService:
             raise InvalidInputError("invalid reply-to address")
         if require_recipient and not (to_addresses or cc_addresses or bcc_addresses):
             raise InvalidInputError("at least one recipient is required")
-        for addr in (*to_addresses, *cc_addresses, *bcc_addresses):
-            if not EMAIL_PATTERN.match(addr):
-                raise InvalidInputError(f"invalid recipient address: {addr}")
+        for field, addresses in (
+            ("to_addresses", to_addresses),
+            ("cc_addresses", cc_addresses),
+            ("bcc_addresses", bcc_addresses),
+        ):
+            for index, addr in enumerate(addresses):
+                if not EMAIL_PATTERN.fullmatch(addr):
+                    raise InvalidInputError(f"invalid recipient address in {field}[{index}]")
         if len(attachments) > self._config.attachment_policy.max_count:
             raise InvalidInputError(f"at most {self._config.attachment_policy.max_count} attachments are allowed")
         for attachment in attachments:
@@ -119,7 +133,7 @@ class SendEmailService:
         bcc_addresses: tuple[str, ...] = (),
         in_reply_to: str | None = None,
         references: tuple[str, ...] = (),
-    ) -> None:
+    ) -> SendResult:
         self._enforce_action("send_email")
         msg = self._build_email_message(
             from_address=from_address,
@@ -138,16 +152,37 @@ class SendEmailService:
 
         try:
             with self._smtp_adapter.session(smtp_username, smtp_password) as smtp_client:
-                smtp_client.send_message(msg)
+                refused = smtp_client.send_message(msg)
+        except smtplib.SMTPRecipientsRefused:
+            # The exception includes the full recipient map, including blind copies.
+            raise BackendUnavailableError("SMTP rejected all recipients") from None
         except SmtpAdapterError as exc:
             raise BackendUnavailableError("SMTP backend unavailable") from exc
+        except (OSError, UnicodeError):
+            raise BackendUnavailableError(
+                "SMTP submission failed or could not be confirmed. Check before retrying."
+            ) from None
 
+        copy_status: Literal["saved", "failed", "not_requested"] = "not_requested"
         if append_to_sent:
             try:
-                with self._imap_adapter.session(imap_username, imap_password) as imap_client:
-                    imap_client.append(encode_mailbox_name(self._config.sent_folder), None, None, msg.as_bytes())
-            except Exception as exc:
-                raise BackendUnavailableError("Email sent but failed to append to sent folder") from exc
+                self._append(imap_username, imap_password, self._config.sent_folder, None, msg)
+                copy_status = "saved"
+            except BackendUnavailableError:
+                # A failed copy must never trigger resubmission to accepted recipients.
+                copy_status = "failed"
+        return SendResult(tuple(refused), copy_status)
+
+    def _append(
+        self, username: str, password: str, folder: str, flags: str | None, msg: EmailMessage
+    ) -> None:
+        try:
+            with self._imap_adapter.session(username, password) as client:
+                status, _ = client.append(encode_mailbox_name(folder), flags, None, msg.as_bytes())
+        except Exception:
+            raise BackendUnavailableError("IMAP could not confirm message storage") from None
+        if status != "OK":
+            raise BackendUnavailableError("IMAP rejected message storage")
 
     def create_draft(
         self,
@@ -181,11 +216,7 @@ class SendEmailService:
             attachments=attachments,
             require_recipient=False,
         )
-        try:
-            with self._imap_adapter.session(imap_username, imap_password) as imap_client:
-                imap_client.append(encode_mailbox_name(self._config.drafts_folder), r"(\Draft)", None, msg.as_bytes())
-        except Exception as exc:
-            raise BackendUnavailableError("Failed to append draft to drafts folder") from exc
+        self._append(imap_username, imap_password, self._config.drafts_folder, r"(\Draft)", msg)
         return self._config.drafts_folder
 
 

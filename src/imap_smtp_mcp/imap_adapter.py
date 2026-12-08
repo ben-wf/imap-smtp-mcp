@@ -34,6 +34,10 @@ class ImapClient(Protocol):
 
     def list(self) -> tuple[str, list[bytes]]: ...
 
+    def append(
+        self, mailbox: str, flags: str | None, date_time: None, message: bytes
+    ) -> tuple[str, list[bytes | None]]: ...
+
     def logout(self) -> tuple[str, list[bytes]]: ...
 
 

@@ -764,8 +764,14 @@ def test_authorize_post_rejects_invalid_content_length(http_server):
 
 def test_json_body_limits_for_register_and_mcp(http_server):
     base_url, _ = http_server
-    oversized = "{" + f'"x":"{"a" * MAX_JSON_BODY_BYTES}"' + "}"
-    status, _, raw = _raw("POST", f"{base_url}/oauth/register", oversized, headers={"Content-Type": "application/json", "Content-Length": str(len(oversized))})
+    # The server must reject the declared size before reading any body.
+    # Sending a large payload races the server closing the connection after its 413.
+    status, _, raw = _raw(
+        "POST",
+        f"{base_url}/oauth/register",
+        "",
+        headers={"Content-Type": "application/json", "Content-Length": str(MAX_JSON_BODY_BYTES + 1)},
+    )
     assert status == 413
     assert f"Request body exceeds {MAX_JSON_BODY_BYTES} bytes" in raw
 

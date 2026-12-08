@@ -53,6 +53,20 @@ class OAuthConfig:
     allowed_redirect_uri_patterns: tuple[str, ...] = ()
     username_claim: str = "sub"
     store_path: str = "/var/lib/imap-smtp-mcp/oauth.sqlite3"
+    loopback_redirect_uri: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.loopback_redirect_uri is None:
+            return
+        match = re.fullmatch(
+            r"http://(?:localhost|127\.0\.0\.1):([1-9][0-9]{0,4})/callback",
+            self.loopback_redirect_uri,
+        )
+        if not match or int(match.group(1)) > 65535:
+            raise ConfigError(
+                "OAUTH_LOOPBACK_REDIRECT_URI must be http://localhost:PORT/callback "
+                "or http://127.0.0.1:PORT/callback with a port from 1 to 65535"
+            )
 
 
 @dataclass(frozen=True)
@@ -293,6 +307,7 @@ def _load_oauth_config(app_data_dir: str) -> OAuthConfig:
         authorize_csrf_max_tokens=authorize_csrf_max_tokens,
         required_scopes=_parse_scopes("OAUTH_REQUIRED_SCOPES", ("mail:read", "mail:send", "mail:write")),
         allowed_redirect_uri_patterns=_parse_patterns("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS"),
+        loopback_redirect_uri=os.getenv("OAUTH_LOOPBACK_REDIRECT_URI") or None,
         username_claim=os.getenv("OAUTH_USERNAME_CLAIM", "sub"),
         store_path=store_path,
     )

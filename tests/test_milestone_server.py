@@ -63,7 +63,8 @@ def server_env(monkeypatch, tmp_path):
         "OAUTH_SIGNING_KEY": "test-signing-key-0123456789abcdef",
         "OAUTH_COOKIE_SECRET": "test-cookie-secret-0123456789abcdef",
         "OAUTH_ENCRYPTION_KEY": CredentialVault.generate_key(),
-        "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": r"https://chatgpt\.com/connector/oauth/cb",
+        "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": r"https://chatgpt\.com/connector/oauth/cb,https://claude\.ai/api/mcp/auth_callback",
+        "OAUTH_LOOPBACK_REDIRECT_URI": "http://localhost:32671/callback",
     }
     for key, value in env.items():
         monkeypatch.setenv(key, value)
@@ -131,7 +132,13 @@ def _csrf_token_from_html(value: str) -> str:
     return match.group(1)
 
 
-def _authorize_query(client_id: str, *, scope: str = "mail:read mail:send mail:write", redirect_uri: str = "https://chatgpt.com/connector/oauth/cb") -> str:
+def _authorize_query(
+    client_id: str,
+    *,
+    scope: str = "mail:read mail:send mail:write",
+    redirect_uri: str = "https://chatgpt.com/connector/oauth/cb",
+    resource: str = "http://127.0.0.1:8000",
+) -> str:
     verifier = "verifier"
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
     return urlencode(
@@ -142,7 +149,7 @@ def _authorize_query(client_id: str, *, scope: str = "mail:read mail:send mail:w
             "code_challenge": challenge,
             "code_challenge_method": "S256",
             "scope": scope,
-            "resource": "http://127.0.0.1:8000",
+            "resource": resource,
         }
     )
 
@@ -205,14 +212,17 @@ def test_authorize_csrf_store_rejects_when_token_cap_is_full():
         store.issue("client_id=two", "token-2")
 
 
-def _token(base_url: str) -> str:
-    status, _, raw = _request("POST", f"{base_url}/oauth/register", {"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
+def _token(base_url: str, redirect_uri: str, resource: str) -> str:
+    status, _, raw = _request("POST", f"{base_url}/oauth/register", {"redirect_uris": [redirect_uri]})
     assert status == 201
     client_id = json.loads(raw)["client_id"]
     verifier = "verifier"
-    query = _authorize_query(client_id)
+    query = _authorize_query(client_id, redirect_uri=redirect_uri, resource=resource)
     status, get_headers, html = _request("GET", f"{base_url}/oauth/authorize?{query}")
     assert status == 200
+    assert "Unnamed MCP client" in html and "ChatGPT" not in html
+    callback = urlparse(redirect_uri)
+    assert f"form-action 'self' {callback.scheme}://{callback.netloc};" in get_headers["content-security-policy"]
     csrf_token = _csrf_token_from_html(html)
     csrf_cookie = get_headers["set-cookie"].split(";", 1)[0]
     status, headers, _ = _form(
@@ -230,6 +240,7 @@ def _token(base_url: str) -> str:
         headers={"Cookie": csrf_cookie},
     )
     assert status == 302
+    assert headers["location"].startswith(redirect_uri + "?")
     code = parse_qs(urlparse(headers["location"]).query)["code"][0]
     status, _, raw = _form(
         "POST",
@@ -237,7 +248,7 @@ def _token(base_url: str) -> str:
         {
             "grant_type": "authorization_code",
             "client_id": client_id,
-            "redirect_uri": "https://chatgpt.com/connector/oauth/cb",
+            "redirect_uri": redirect_uri,
             "code": code,
             "code_verifier": verifier,
         },
@@ -252,6 +263,8 @@ def test_health_ready_and_metadata(http_server):
     status, _, raw = _request("GET", f"{base_url}/.well-known/oauth-protected-resource")
     assert status == 200
     protected = json.loads(raw)
+    status, _, scoped = _request("GET", f"{base_url}/.well-known/oauth-protected-resource/sse")
+    assert status == 200 and json.loads(scoped) == protected
     assert protected["resource"] == "http://127.0.0.1:8000"
     assert protected["resource_name"] == "Personal Email Connector"
     assert protected["resource_documentation"] == "https://github.com/mrworf/imap-smtp-mcp"
@@ -408,7 +421,7 @@ def test_authorize_form_identifies_app_and_groups_credentials(http_server):
     assert "http://127.0.0.1:8000" in html
     assert "mail:read, mail:send, mail:write" in html
     assert 'class="info-box" role="note"' in html
-    assert "This app can access and modify your mailbox through IMAP and SMTP when you ask ChatGPT to do so." in html
+    assert "Check the redirect URI before granting this application access to your mailbox." in html
     assert "It may read, search, send, move, delete, or permanently delete emails depending on the action you request." in html
     assert "Logs are redacted by default and do not intentionally store message contents." in html
     assert "ChatGPT is requesting" not in html
@@ -490,7 +503,7 @@ def test_authorize_form_suggests_sender_email_from_smtp_domain(server_env, monke
         assert 'const smtpFromDomain = "example.com";' in html
         assert 'username.includes("@")' in html
         assert '${username}@${smtpFromDomain}' in html
-        assert "This app can access and modify your mailbox through IMAP and SMTP when you ask ChatGPT to do so." in html
+        assert "Check the redirect URI before granting this application access to your mailbox." in html
         assert "It may read, search, send, move, delete, or permanently delete emails depending on the action you request." in html
         assert "Logs are redacted by default and do not intentionally store message contents." not in html
         assert "Debug logging is enabled" in html
@@ -785,6 +798,15 @@ def test_json_body_limits_for_register_and_mcp(http_server):
     assert "Content-Length must be a non-negative integer" in raw
 
 
+def test_initialized_notification_has_no_jsonrpc_response(http_server):
+    base_url, _ = http_server
+    notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+    status, headers, raw = _request("POST", f"{base_url}/sse", notification)
+    assert status == 202 and raw == "" and headers["content-length"] == "0"
+    status, _, raw = _request("POST", f"{base_url}/sse", dict(notification, id=1))
+    assert status == 200 and json.loads(raw)["error"]["code"] == -32601
+
+
 def test_mcp_lists_tools_without_bearer(http_server):
     base_url, _ = http_server
     status, headers, raw = _request("POST", f"{base_url}/sse", {"jsonrpc": "2.0", "id": "1", "method": "tools/list"})
@@ -816,9 +838,14 @@ def test_mcp_tool_call_still_requires_bearer(http_server):
     assert headers["x-content-type-options"] == "nosniff"
 
 
-def test_mcp_tool_call_uses_oauth_session_credentials(http_server):
+@pytest.mark.parametrize(("redirect_uri", "resource"), [
+    ("https://chatgpt.com/connector/oauth/cb", "http://127.0.0.1:8000"),
+    ("https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1:8000"),
+    ("http://localhost:32671/callback", "http://127.0.0.1:8000/"),
+])
+def test_mcp_tool_call_uses_oauth_session_credentials(http_server, redirect_uri, resource):
     base_url, _ = http_server
-    token = _token(base_url)
+    token = _token(base_url, redirect_uri, resource)
     status, _, raw = _request(
         "POST",
         f"{base_url}/sse",

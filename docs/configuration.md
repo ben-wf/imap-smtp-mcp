@@ -26,13 +26,14 @@ The website, privacy policy, and terms URLs are exposed through OAuth protected-
 - `APP_DATA_DIR`: persistent data directory for local state. Default: `/var/lib/imap-smtp-mcp`.
 - `OAUTH_STORE_PATH`: SQLite path for OAuth clients, codes, sessions, and refresh-token hashes. Default: `$APP_DATA_DIR/oauth.sqlite3`.
 - `OAUTH_ISSUER`: OAuth issuer URL. Default: `MCP_PUBLIC_BASE_URL`.
-- `OAUTH_AUDIENCE`: bearer-token audience. Default: `MCP_PUBLIC_BASE_URL`.
+- `OAUTH_AUDIENCE`: bearer-token audience. Default: `MCP_PUBLIC_BASE_URL`. Authorization requests may include or omit the root slash for a bare HTTP(S) origin. Paths and the audience in issued tokens still match exactly.
 - `OAUTH_SIGNING_KEY`: secret used to sign bearer tokens. Required unless `OAUTH_DEV_INSECURE_SECRETS=true`; must be at least 32 random characters.
 - `OAUTH_COOKIE_SECRET`: secret used to sign short-lived OAuth authorization-form CSRF cookies. Required unless `OAUTH_DEV_INSECURE_SECRETS=true`; must be at least 32 random characters.
 - `OAUTH_DEV_INSECURE_SECRETS`: development/test-only escape hatch that allows default weak signing/cookie secrets and an ephemeral credential encryption key. Default: `false`.
 - `OAUTH_ENCRYPTION_KEY`: Fernet key used to encrypt mailbox credentials in the OAuth store. Required unless `OAUTH_DEV_INSECURE_SECRETS=true`.
 - `OAUTH_REQUIRED_SCOPES`: space- or comma-separated required scopes. Default: `mail:read mail:send mail:write`.
-- `OAUTH_ALLOWED_REDIRECT_URI_PATTERNS`: comma- or newline-separated regular expressions for allowed Dynamic Client Registration redirect URIs. Required for DCR; see the [Integration Guide](../INTEGRATIONS.md) for client-specific examples.
+- `OAUTH_ALLOWED_REDIRECT_URI_PATTERNS`: comma- or newline-separated regular expressions for allowed HTTPS redirect URIs. Each expression must match the entire URI. See the [Integration Guide](../INTEGRATIONS.md) for examples.
+- `OAUTH_LOOPBACK_REDIRECT_URI`: optional single HTTP callback for a local client. Empty by default. Accepts exactly `http://localhost:PORT/callback` or `http://127.0.0.1:PORT/callback` with a fixed port from 1 to 65535. This setting is independent of the HTTPS patterns and does not change public TLS requirements.
 - `OAUTH_ACCESS_TOKEN_TTL_SECONDS`: access-token lifetime. Default: `3600`.
 - `OAUTH_AUTH_CODE_TTL_SECONDS`: authorization-code lifetime. Default: `300`.
 - `OAUTH_REFRESH_TOKEN_TTL_SECONDS`: refresh-token lifetime. Default: `2592000`.

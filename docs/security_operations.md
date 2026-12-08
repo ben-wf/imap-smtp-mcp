@@ -17,6 +17,8 @@ Use these controls when operating Personal Email Connector against real mailboxe
 
 ## OAuth abuse controls
 - Configure `OAUTH_ALLOWED_REDIRECT_URI_PATTERNS` narrowly for the clients you expect, such as the ChatGPT connector redirect.
+- Leave `OAUTH_LOOPBACK_REDIRECT_URI` empty unless a local client needs it. Pin its exact host, port and callback path. Keep the public endpoint on HTTPS and verify the displayed redirect before entering mailbox credentials.
+- The server checks current redirect permissions at registration, authorization and code exchange. Removing a callback blocks new logins through it. Revoke existing sessions separately if access must end immediately.
 - Review failed `oauth_register` audit events to see the attempted `redirect_uris` when tuning the allowlist.
 - Keep the local registration and authorize rate limits enabled even when a reverse proxy also rate-limits traffic.
 - Keep `OAUTH_RATE_LIMIT_MAX_BUCKETS` and `OAUTH_AUTHORIZE_CSRF_MAX_TOKENS` bounded so hostile OAuth traffic cannot grow in-memory state without limit. These app-local caps protect the process, but they do not replace reverse-proxy request/IP limits for repeated valid OAuth traffic such as `GET /oauth/authorize`.

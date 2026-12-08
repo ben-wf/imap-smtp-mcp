@@ -5,6 +5,7 @@ import hashlib
 import json
 import threading
 import time
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -36,6 +37,7 @@ def oauth_env(monkeypatch, tmp_path):
         "OAUTH_SIGNING_KEY": "test-signing-key-0123456789abcdef",
         "OAUTH_COOKIE_SECRET": "test-cookie-secret-0123456789abcdef",
         "OAUTH_ENCRYPTION_KEY": CredentialVault.generate_key(),
+        "OAUTH_LOOPBACK_REDIRECT_URI": "",
         "OAUTH_REQUIRED_SCOPES": "mail:read mail:send mail:write",
         "OAUTH_ALLOWED_REDIRECT_URI_PATTERNS": r"https://chatgpt\.com/connector/oauth/cb",
     }
@@ -63,12 +65,14 @@ def test_oauth_metadata_and_dcr(oauth_env):
     assert metadata["authorization_endpoint"] == "https://mcp.example.com/oauth/authorize"
     assert metadata["registration_endpoint"] == "https://mcp.example.com/oauth/register"
     assert metadata["token_endpoint_auth_methods_supported"] == ["none"]
+    assert metadata["grant_types_supported"] == ["authorization_code", "refresh_token"]
     assert metadata["service_documentation"] == "https://github.com/mrworf/imap-smtp-mcp"
     assert "op_policy_uri" not in metadata
     assert "op_tos_uri" not in metadata
 
     client = service.register_client({"redirect_uris": ["https://chatgpt.com/connector/oauth/cb"]})
     assert client["client_id"].startswith("client-")
+    assert client["grant_types"] == metadata["grant_types_supported"]
 
 
 def test_oauth_store_serializes_concurrent_access(oauth_env):
@@ -581,3 +585,115 @@ def test_credential_vault_decrypts_old_sessions_without_sender_identity(oauth_en
 
     assert decoded.sender_display_name is None
     assert decoded.sender_email is None
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "http://localhost/callback",
+        "http://localhost:0/callback",
+        "http://localhost:65536/callback",
+        "http://localhost:1234/other",
+        "http://localhost:1234/callback?next=https://example.org",
+        "http://localhost:1234/callback#fragment",
+        "http://localhost:1234/callback\n",
+        "http://localhost.example.org:1234/callback",
+        "http://localhost@evil.example:1234/callback",
+        "http://0.0.0.0:1234/callback",
+        "http://127.0.0.2:1234/callback",
+        "http://127x0x0x1:1234/callback",
+        "http://localhost:.*/callback",
+    ],
+)
+def test_loopback_setting_rejects_unsafe_urls(oauth_env, monkeypatch, uri):
+    monkeypatch.setenv("OAUTH_LOOPBACK_REDIRECT_URI", uri)
+    with pytest.raises(ConfigError, match="OAUTH_LOOPBACK_REDIRECT_URI"):
+        load_config()
+
+
+def test_loopback_requires_explicit_exact_opt_in_even_with_wildcard(oauth_env, monkeypatch):
+    uri = "http://127.0.0.1:32671/callback"
+    monkeypatch.setenv("OAUTH_ALLOWED_REDIRECT_URI_PATTERNS", ".*")
+    with pytest.raises(OAuthError):
+        _service(load_config()).register_client({"redirect_uris": [uri]})
+    monkeypatch.setenv("OAUTH_LOOPBACK_REDIRECT_URI", uri)
+    service = _service(load_config())
+    client = service.register_client({"redirect_uris": [uri]})
+    for other in (uri + "?x", uri.replace("32671", "32672"), uri.replace("127.0.0.1", "localhost")):
+        with pytest.raises(OAuthError):
+            service.register_client({"redirect_uris": [other]})
+
+    query = {
+        "response_type": "code",
+        "client_id": str(client["client_id"]),
+        "redirect_uri": uri,
+        "code_challenge_method": "S256",
+        "code_challenge": _challenge("verifier"),
+        "scope": "mail:read",
+        "resource": "https://mcp.example.com/",
+    }
+    redirect = service.authorize_with_credentials(
+        query,
+        imap_username="user",
+        imap_password="test",
+        smtp_username="user",
+        smtp_password="test",
+        sender_display_name="Sender",
+        sender_email="sender@example.com",
+    )
+    code = parse_qs(urlparse(redirect).query)["code"][0]
+
+    # Recheck both stored registrations and pending codes after a configuration change.
+    monkeypatch.delenv("OAUTH_LOOPBACK_REDIRECT_URI")
+    disabled = _service(load_config())
+    with pytest.raises(OAuthError) as error:
+        disabled.validate_authorize_request(query)
+    assert error.value.error == "invalid_redirect_uri"
+    with pytest.raises(OAuthError) as error:
+        disabled.exchange_code(
+            {
+                "grant_type": "authorization_code",
+                "client_id": str(client["client_id"]),
+                "redirect_uri": uri,
+                "code": code,
+                "code_verifier": "verifier",
+            }
+        )
+    assert error.value.error == "invalid_redirect_uri"
+
+
+@pytest.mark.parametrize(
+    ("audience", "resource", "accepted"),
+    [
+        ("https://mcp.example.com/", "https://mcp.example.com", True),
+        ("https://mcp.example.com", "https://mcp.example.com/", True),
+        ("https://mcp.example.com/sse", "https://mcp.example.com/sse", True),
+        ("https://mcp.example.com/sse", "https://mcp.example.com/sse/", False),
+        ("https://mcp.example.com", "https://mcp.example.com//", False),
+        ("https://mcp.example.com", "https://mcp.example.com/?other", False),
+        ("https://mcp.example.com", "https://mcp.example.com/#other", False),
+        ("https://mcp.example.com", "https://mcp.example.com.evil.example/", False),
+        ("https://mcp.example.com", "https://mcp.example.com:8443/", False),
+        ("https://mcp.example.com", "http://mcp.example.com/", False),
+    ],
+)
+def test_only_origin_root_slash_is_equivalent(oauth_env, monkeypatch, audience, resource, accepted):
+    monkeypatch.setenv("OAUTH_AUDIENCE", audience)
+    service = _service(load_config())
+    uri = "https://chatgpt.com/connector/oauth/cb"
+    client = service.register_client({"redirect_uris": [uri]})
+    query = {
+        "response_type": "code",
+        "client_id": str(client["client_id"]),
+        "redirect_uri": uri,
+        "code_challenge_method": "S256",
+        "code_challenge": _challenge("verifier"),
+        "scope": "mail:read",
+        "resource": resource,
+    }
+    if accepted:
+        service.validate_authorize_request(query)
+    else:
+        with pytest.raises(OAuthError) as error:
+            service.validate_authorize_request(query)
+        assert error.value.error == "invalid_target"

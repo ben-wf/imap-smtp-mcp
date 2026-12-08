@@ -116,7 +116,7 @@ python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().d
 `OAUTH_COOKIE_SECRET` signs the short-lived browser cookie used to protect `/oauth/authorize` credential form submissions from CSRF and authorize-query swapping. Rotating it invalidates only in-flight authorization forms; existing OAuth clients, sessions, and tokens use the SQLite store and signing/encryption keys instead.
 
 ## Client integration
-For ChatGPT setup, redirect URI allowlists, and notes on untested clients such as Claude, Mistral, and Perplexity, see the [Integration Guide](../INTEGRATIONS.md).
+For ChatGPT and Claude setup, redirect URI allowlists, and notes on other clients, see the [Integration Guide](../INTEGRATIONS.md).
 
 The server supports Dynamic Client Registration and authorization-code + PKCE. Users authorize by entering separate IMAP and SMTP credentials. The IMAP login is verified before tokens are issued.
 

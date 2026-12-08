@@ -40,19 +40,66 @@ OpenAI references:
 
 ## Claude
 
-Claude remote MCP use is untested for this project.
+Claude Code can connect directly from your computer. Claude.ai and Claude
+Desktop can use a hosted custom connector. Both use the same public HTTPS
+endpoint, for example `https://mail-mcp.example.com/sse`. Keep your existing
+public URL, issuer and token audience. Enable only the callbacks you need,
+then restart the server with the updated environment.
 
-Anthropic documents remote MCP support for Claude API and Claude Code flows. Those clients can use HTTP/SSE or Streamable HTTP transports and OAuth bearer tokens, but this project has not validated the full OAuth setup with Claude. Native stdio for Claude Desktop is not implemented by this server; use an HTTP-capable Claude client or an external bridge if your workflow requires stdio.
+### Claude Code on your computer
 
-Expected starting point:
+Choose an available local port. Set the following on the **mail server**,
+keeping your existing HTTPS redirect rules.
 
-- Server URL: `https://mail-mcp.example.com/sse`
-- Authentication: complete OAuth with an MCP inspector or a Claude client that supports remote OAuth, then provide the resulting bearer token if the client requires manual token configuration.
+```env
+OAUTH_LOOPBACK_REDIRECT_URI=http://localhost:32671/callback
+```
 
-Anthropic references:
+On the **computer running Claude Code**, substitute your public server URL.
 
-- [MCP connector](https://docs.anthropic.com/en/docs/agents-and-tools/mcp-connector)
-- [Connect Claude Code to tools via MCP](https://docs.anthropic.com/en/docs/claude-code/mcp)
+```sh
+claude mcp add --transport http --callback-port 32671 mail https://mail-mcp.example.com/sse
+claude mcp login mail
+```
+
+Use the HTTP transport even though the path is named `/sse`. The browser
+opens the mail server's sign-in page and returns the authorization code to
+Claude Code on your computer. The port must match on both sides. No inbound
+port on the mail server is needed for this callback. Leave public HTTPS enabled.
+
+Discovery is public, so a connected status alone cannot confirm mail access.
+After login, ask Claude Code to call `get_sender_identity` with the default
+`mail:send` scope, or `list_folders` with `mail:read`. Neither sends mail.
+If registration fails, compare the exact callback reported in the server
+audit log with the configured URL. Some clients use `127.0.0.1` instead of
+`localhost`. Only the configured spelling is accepted.
+
+Tested with Claude Code 2.1.337 against a local server using simulated mailbox
+credentials. The CLI completed discovery, registration, PKCE login and token
+exchange. A protected tool accepted the resulting token.
+
+See [Claude Code MCP setup](https://code.claude.com/docs/en/mcp).
+
+### Claude.ai and Claude Desktop
+
+Add the hosted callback to the existing HTTPS allowlist. This example keeps
+the standard ChatGPT rule. Preserve any other rules your deployment needs.
+
+```env
+OAUTH_ALLOWED_REDIRECT_URI_PATTERNS=^https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]+$,^https://claude\.ai/api/mcp/auth_callback$
+```
+
+In Claude's connector settings, add a custom connector with the public
+`/sse` URL. Select **OAuth** and **Automatic registration (DCR)**, then sign
+in. Select OAuth explicitly if Claude detects public tool discovery. The
+hosted connector needs no loopback exception or local bridge.
+
+The server tests exercise this HTTPS callback with a simulated client.
+A live Claude.ai or Desktop sign-in remains unverified. These instructions
+cover interactive connectors. The Claude API has its own authentication setup.
+
+See [Anthropic's custom connector guide](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
+and [Claude API MCP connector](https://docs.anthropic.com/en/docs/agents-and-tools/mcp-connector).
 
 ## Mistral Le Chat
 

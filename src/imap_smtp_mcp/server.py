@@ -80,7 +80,7 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             else:
                 self._send_json({"ready": True})
             return
-        if parsed.path == "/.well-known/oauth-protected-resource":
+        if parsed.path in {"/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/sse"}:
             self._send_json(self.server.oauth_service.protected_resource_metadata())
             return
         if parsed.path == "/.well-known/oauth-authorization-server":
@@ -213,6 +213,12 @@ class MCPRequestHandler(BaseHTTPRequestHandler):
             return
         request_id = str(payload.get("id", ""))
         method = payload.get("method")
+        if method == "notifications/initialized" and "id" not in payload:
+            self.send_response(HTTPStatus.ACCEPTED)
+            self.send_header("Content-Length", "0")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            return
         if method == "initialize":
             self._send_json({"jsonrpc": "2.0", "id": payload.get("id"), "result": {"protocolVersion": "2024-11-05", "serverInfo": {"name": self.server.config.app_metadata.display_name, "version": "0.1.0"}, "capabilities": {"tools": {}}}})
             return
@@ -438,7 +444,7 @@ def _login_form(
     )
     mailbox_access_notice = (
         '<div class="info-box" role="note">'
-        "This app can access and modify your mailbox through IMAP and SMTP when you ask ChatGPT to do so. "
+        "Check the redirect URI before granting this application access to your mailbox. "
         "It may read, search, send, move, delete, or permanently delete emails depending on the action you request."
         f"{redaction_sentence}"
         "</div>"
@@ -647,7 +653,7 @@ button:hover {{
 <p class="description">{html.escape(app_description)} This self-hosted connector lets authorized MCP clients list folders, search and read messages, send mail, and manage mailbox items according to the scopes you grant.</p>
 <p><a class="repo-link" href="{html.escape(app_website_url, quote=True)}" target="_blank" rel="noopener noreferrer">Read more on GitHub</a></p>
 <div class="client-details" aria-label="OAuth client details">
-<div class="detail-row"><strong>Application</strong><span>{html.escape(client.client_name)}</span></div>
+<div class="detail-row"><strong>Application (self-reported)</strong><span>{html.escape(client.client_name)}</span></div>
 <div class="detail-row"><strong>Client ID</strong><span>{html.escape(client.client_id)}</span></div>
 <div class="detail-row"><strong>Redirect host</strong><span>{html.escape(redirect_origin)}</span></div>
 <div class="detail-row"><strong>Redirect URI</strong><span>{html.escape(redirect_uri)}</span></div>

@@ -16,7 +16,7 @@ from urllib.parse import urlparse, urlencode
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from .config import AppConfig
+from .config import AppConfig, OAuthConfig
 from .imap_adapter import ImapAdapter, ImapAdapterError
 
 
@@ -433,7 +433,7 @@ class OAuthService:
             "token_endpoint": f"{base}/oauth/token",
             "registration_endpoint": f"{base}/oauth/register",
             "response_types_supported": ["code"],
-            "grant_types_supported": ["authorization_code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "scopes_supported": list(self.config.oauth.required_scopes),
@@ -454,10 +454,10 @@ class OAuthService:
         normalized: list[str] = []
         for uri in redirect_uris:
             if not isinstance(uri, str):
-                raise OAuthError("invalid_redirect_uri", "redirect_uris must be absolute https URLs")
-            _validate_redirect_uri(uri, self.config.oauth.allowed_redirect_uri_patterns)
+                raise OAuthError("invalid_redirect_uri", "redirect_uris must contain strings")
+            _validate_redirect_uri(uri, self.config.oauth)
             normalized.append(uri)
-        raw_client_name = payload.get("client_name") or "ChatGPT"
+        raw_client_name = payload.get("client_name") or "Unnamed MCP client"
         if not isinstance(raw_client_name, str):
             raise OAuthError("invalid_client_metadata", "client_name must be a string")
         client_name = raw_client_name.strip()
@@ -477,7 +477,7 @@ class OAuthService:
             "client_name": client.client_name,
             "redirect_uris": list(client.redirect_uris),
             "token_endpoint_auth_method": "none",
-            "grant_types": ["authorization_code"],
+            "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
         }
 
@@ -491,11 +491,13 @@ class OAuthService:
         redirect_uri = query.get("redirect_uri", "")
         if redirect_uri not in client.redirect_uris:
             raise OAuthError("invalid_redirect_uri", "redirect_uri is not registered")
+        # A persisted registration can outlive an operator's redirect permission.
+        _validate_redirect_uri(redirect_uri, self.config.oauth)
         if query.get("code_challenge_method") != "S256":
             raise OAuthError("invalid_request", "code_challenge_method must be S256")
         if not query.get("code_challenge"):
             raise OAuthError("invalid_request", "code_challenge is required")
-        if query.get("resource") != self.config.oauth.audience:
+        if not _matches_resource(query.get("resource"), self.config.oauth.audience):
             raise OAuthError("invalid_target", "resource does not match this MCP server")
         scopes = tuple(query.get("scope", "").split())
         if not scopes:
@@ -579,6 +581,7 @@ class OAuthService:
             raise OAuthError("invalid_client", "client_id does not match authorization code")
         if payload.get("redirect_uri") != code.redirect_uri:
             raise OAuthError("invalid_grant", "redirect_uri does not match authorization code")
+        _validate_redirect_uri(code.redirect_uri, self.config.oauth)
         verifier = payload.get("code_verifier", "")
         try:
             challenge = _b64url_encode(hashlib.sha256(verifier.encode("ascii")).digest())
@@ -697,14 +700,33 @@ class OAuthService:
             raise OAuthError("access_denied", "IMAP login failed") from exc
 
 
-def _validate_redirect_uri(uri: str, allowed_patterns: tuple[str, ...]) -> None:
+def _matches_resource(resource: str | None, audience: str) -> bool:
+    # URL serializers may add a root slash to a bare origin. Keep all other
+    # paths, query strings and token audience checks exact.
+    if resource == audience:
+        return True
+    origin = audience.removesuffix("/")
+    if not re.fullmatch(r"https?://[^/?#@\s]+", origin):
+        return False
+    return resource in (origin, origin + "/")
+
+
+def _validate_redirect_uri(uri: str, config: OAuthConfig) -> None:
+    # OAuthConfig validates the single opt-in loopback URL at startup.
+    if uri == config.loopback_redirect_uri:
+        return
+    allowed_patterns = config.allowed_redirect_uri_patterns
     if len(uri) > MAX_REDIRECT_URI_LENGTH:
         raise OAuthError("invalid_redirect_uri", f"redirect_uris must be at most {MAX_REDIRECT_URI_LENGTH} characters")
     if any(char in CONTROL_CHARS for char in uri) or " " in uri or "\\" in uri:
         raise OAuthError("invalid_redirect_uri", "redirect_uris must not contain whitespace, control characters, or backslashes")
-    parsed = urlparse(uri)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
-        raise OAuthError("invalid_redirect_uri", "redirect_uris must be absolute https URLs without userinfo or fragments")
+    try:
+        parsed = urlparse(uri)
+        _ = parsed.port
+    except ValueError as exc:
+        raise OAuthError("invalid_redirect_uri", "Invalid redirect URI host or port") from exc
+    if parsed.scheme != "https" or not parsed.hostname or "@" in parsed.netloc or "#" in uri:
+        raise OAuthError("invalid_redirect_uri", "Redirects must be absolute https URLs without userinfo or fragments, or match OAUTH_LOOPBACK_REDIRECT_URI")
     if not allowed_patterns:
         raise OAuthError("invalid_redirect_uri", "No OAuth redirect URI allowlist is configured")
     if not any(re.fullmatch(pattern, uri) for pattern in allowed_patterns):

@@ -116,3 +116,17 @@ Both send tools report SMTP acceptance and IMAP storage separately.
 Check both new fields before reporting success. Never resend the whole message to
 recover a missing copy or partial refusal. Check the mailbox before retrying an
 ambiguous transport failure. Refresh tool discovery for clients that cache schemas.
+
+### Reply headers
+
+Use `get_email_headers` to read the parent message. Set `in_reply_to` to its
+Message-ID, including angle brackets. For `references`, copy the parent's
+References in order and append the parent ID. If the parent has no References
+but has a single In-Reply-To ID, use that ID before the parent ID. Supply one ID
+per array entry. Omit unknown IDs. An IMAP UID cannot substitute for a Message-ID.
+
+The connector accepts modern ASCII Message-IDs such as `<abc@example.org>`.
+It rejects malformed entries before connecting. It preserves long IDs when
+wrapping headers in drafts and sent mail. Each submitted message gets its own
+Message-ID and Date before SMTP submission. The IMAP Sent copy uses the same
+values. A downstream server can still rewrite headers.

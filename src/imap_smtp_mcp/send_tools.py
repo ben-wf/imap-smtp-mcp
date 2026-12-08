@@ -5,6 +5,7 @@ import smtplib
 from dataclasses import dataclass
 from email.headerregistry import Address
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from typing import Any, Literal
 
 from .attachments import (
@@ -18,6 +19,7 @@ from .capabilities import CapabilityError, ensure_action_enabled
 from .config import AppConfig
 from .errors import BackendUnavailableError, InvalidInputError, PermissionDisabledError
 from .imap_adapter import ImapAdapter, encode_mailbox_name
+from .message_ids import OutboundPolicy, validate_message_id
 from .smtp_adapter import SmtpAdapter, SmtpAdapterError
 
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -78,7 +80,7 @@ class SendEmailService:
         for attachment in attachments:
             validate_attachment_allowed(attachment.filename, attachment.content_type, len(attachment.content), self._config.attachment_policy)
 
-        msg = EmailMessage()
+        msg = EmailMessage(policy=OutboundPolicy())
         if from_display_name:
             msg["From"] = str(Address(display_name=from_display_name, addr_spec=from_address))
         else:
@@ -92,22 +94,12 @@ class SendEmailService:
         if bcc_addresses:
             msg["Bcc"] = ", ".join(bcc_addresses)
         if in_reply_to is not None:
-            cleaned_reply_to = in_reply_to.strip()
-            if cleaned_reply_to:
-                if "\r" in cleaned_reply_to or "\n" in cleaned_reply_to:
-                    raise InvalidInputError("in_reply_to must be a single line")
-                msg["In-Reply-To"] = cleaned_reply_to
+            msg["In-Reply-To"] = validate_message_id(in_reply_to, "in_reply_to")
         if references:
-            cleaned_refs: list[str] = []
-            for ref in references:
-                cleaned = ref.strip()
-                if not cleaned:
-                    continue
-                if "\r" in cleaned or "\n" in cleaned:
-                    raise InvalidInputError("references entries must be single lines")
-                cleaned_refs.append(cleaned)
-            if cleaned_refs:
-                msg["References"] = " ".join(cleaned_refs)
+            msg["References"] = " ".join(
+                validate_message_id(ref, f"references[{index}]")
+                for index, ref in enumerate(references)
+            )
         msg["Subject"] = subject
         msg.set_content(body_text)
         for attachment in attachments:
@@ -149,6 +141,11 @@ class SendEmailService:
             attachments=attachments,
             require_recipient=True,
         )
+
+        # Generate once so replies can match the separately stored Sent copy.
+        domain = from_address.rsplit("@", 1)[1].encode("idna").decode("ascii")
+        msg["Message-ID"] = make_msgid(domain=domain)
+        msg["Date"] = formatdate(usegmt=True)
 
         try:
             with self._smtp_adapter.session(smtp_username, smtp_password) as smtp_client:

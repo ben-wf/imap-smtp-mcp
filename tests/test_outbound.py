@@ -237,3 +237,60 @@ def test_invalid_bcc_stays_out_of_normal_log(box):
     with pytest.raises(InvalidInputError):
         box.call("create_draft", bcc_addresses=["private@example.org extra"])
     assert "private@example.org" not in json.dumps(box.audit())
+
+
+@pytest.mark.parametrize("tool", ["send_email", "send_mail", "create_draft"])
+def test_reply_ids_survive_serialization(box, tool):
+    mid = "<" + "a" * 64 + "@mail.example.org>"
+    chain = [ROOT, "<part.2+tag@[IPv6:2001:db8::1]>", mid] * 12
+    box.call(tool, to_addresses=TO, in_reply_to=mid, references=chain)
+    for raw in [box.imap.calls[0][2], *box.smtp.messages]:
+        # A decoded header could hide invalid MIME encoded words in the wire format.
+        headers = dict(parse(raw).raw_items())
+        assert headers["In-Reply-To"].split() == [mid]
+        assert headers["References"].split() == chain
+        assert max(map(len, raw.splitlines())) <= 998
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "",
+        "not an id",
+        "missing@example.org",
+        "<a..b@example.org>",
+        "<a@>",
+        "<ä@example.org>",
+        "<a@b> <c@d>",
+        "<a@b>\r\n",
+        "<" + "x" * 994 + "@b>",
+    ],
+)
+@pytest.mark.parametrize("field", ["in_reply_to", "references"])
+def test_invalid_id_before_network(box, field, bad):
+    value = bad if field == "in_reply_to" else [ROOT, bad]
+    with pytest.raises(InvalidInputError, match=field):
+        box.call("send_mail", to_addresses=TO, **{field: value})
+    assert not any(a.sessions for a in box.adapters)
+
+
+def test_largest_id_fits_on_continuation_line(box):
+    mid = "<" + "x" * 993 + "@b>"
+    box.call("create_draft", in_reply_to=mid)
+    raw = box.imap.calls[0][2]
+    assert max(map(len, raw.splitlines())) == 998
+    assert dict(parse(raw).raw_items())["In-Reply-To"].split() == [mid]
+
+
+def test_sent_copy_shares_date_and_unique_message_id(box):
+    ids = set()
+    for _ in range(2):
+        box.call("send_email", to_addresses=TO)
+        sent = parse(box.smtp.messages[-1])
+        saved = parse(box.imap.calls[-1][2])
+        assert sent["Date"].datetime.tzinfo is not None
+        assert saved["Date"] == sent["Date"]
+        assert sent["Message-ID"].endswith("@example.org>")
+        assert saved["Message-ID"] == sent["Message-ID"]
+        ids.add(sent["Message-ID"])
+    assert len(ids) == 2

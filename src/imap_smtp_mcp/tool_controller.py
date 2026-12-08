@@ -223,8 +223,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "To recipients. Supply at least one recipient across To, Cc and Bcc."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
-            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
-            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
+            "in_reply_to": {"type": "string", "description": "Parent Message-ID including angle brackets, e.g. <parent@example.org>. Omit for new mail."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Ordered reply chain, one bracketed Message-ID per entry. Include the parent last."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -251,8 +251,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "To recipients. Supply at least one recipient across To, Cc and Bcc."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
-            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
-            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
+            "in_reply_to": {"type": "string", "description": "Parent Message-ID including angle brackets, e.g. <parent@example.org>. Omit for new mail."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Ordered reply chain, one bracketed Message-ID per entry. Include the parent last."},
             "subject": {"type": "string", "description": "Message subject."},
             "body_text": {"type": "string", "description": "Plain-text email body."},
             "attachments": {
@@ -279,8 +279,8 @@ _INPUT_SCHEMAS: dict[str, dict[str, Any]] = {
             "to_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional recipient email addresses."},
             "cc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional CC recipient email addresses."},
             "bcc_addresses": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional BCC recipient email addresses."},
-            "in_reply_to": {"type": "string", "description": "Optional Message-ID of the email being replied to (for threading)."},
-            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Optional Message-ID references for email threading."},
+            "in_reply_to": {"type": "string", "description": "Parent Message-ID including angle brackets, e.g. <parent@example.org>. Omit for new mail."},
+            "references": {"type": "array", "items": {"type": "string"}, "default": [], "description": "Ordered reply chain, one bracketed Message-ID per entry. Include the parent last."},
             "subject": {"type": "string", "description": "Draft subject."},
             "body_text": {"type": "string", "description": "Plain-text draft body."},
             "attachments": {
